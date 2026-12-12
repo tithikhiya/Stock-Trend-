@@ -1,0 +1,1 @@
+"""StockTrend Python backend package."""

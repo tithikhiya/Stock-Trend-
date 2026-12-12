@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StockTrend — Financial Market Trend Analysis & Prediction</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">ST</div>
+        <div>
+          <h1>StockTrend Predictor &amp; Analytics</h1>
+          <p class="subtitle">
+            Multi-Horizon ML Trend Prediction &amp; Volatility Research ·
+            <span class="sdg-pill">SDG 8: Decent Work &amp; Economic Growth</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <label class="control-field">
+          <span>Preset Ticker</span>
+          <select id="tickerSelect">
+            <option value="NVDA" selected>NVIDIA (NVDA)</option>
+            <option value="AAPL">Apple (AAPL)</option>
+            <option value="MSFT">Microsoft (MSFT)</option>
+            <option value="GOOGL">Alphabet (GOOGL)</option>
+            <option value="AMD">AMD (AMD)</option>
+          </select>
+        </label>
+
+        <label class="control-field">
+          <span>Or Custom Ticker</span>
+          <input id="customTickerInput" type="text" placeholder="e.g. TSLA, INFY.NS" maxlength="16" />
+        </label>
+
+        <label class="control-field">
+          <span>Sideways Band</span>
+          <select id="thresholdSelect">
+            <option value="0.003">±0.3%</option>
+            <option value="0.005" selected>±0.5%</option>
+            <option value="0.0075">±0.75%</option>
+            <option value="0.01">±1.0%</option>
+          </select>
+        </label>
+
+        <button id="runPipelineBtn" class="btn btn-primary">Predict Trend Now</button>
+        <button id="exportPowerBiBtn" class="btn btn-secondary">Export Power BI CSVs</button>
+      </div>
+    </header>
+
+    <div id="statusBanner" class="status-banner hidden"></div>
+
+    <section class="disclaimer-bar">
+      <strong>Research &amp; Uncertainty Notice:</strong>
+      <span id="uncertaintyText">
+        Historical price and technical-indicator models cannot predict unexpected news, earnings surprises, or market shocks. Outputs represent statistical patterns, not financial advice.
+      </span>
+      <span id="sourceBadge" class="source-badge">Loading source...</span>
+    </section>
+
+    <!-- Key KPI Summary Cards -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Stock Selected</div>
+        <div id="kpiTicker" class="kpi-value">NVDA</div>
+        <div id="kpiPrice" class="kpi-sub">Close: —</div>
+      </div>
+
+      <div class="kpi-card highlight-card">
+        <div class="kpi-label">Next Trading Day Prediction</div>
+        <div id="kpiForecast" class="kpi-value trend-pill-lg">—</div>
+        <div id="kpiForecastSub" class="kpi-sub">Consensus &amp; primary model</div>
+        <div id="kpiPriceBand" class="kpi-sub">Projected 1σ band: —</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Ensemble Probabilities (+1 Day)</div>
+        <div class="prob-bars">
+          <div class="prob-row">
+            <span>UP</span>
+            <div class="bar-track"><div id="probUpBar" class="bar-fill up"></div></div>
+            <span id="probUpVal">0%</span>
+          </div>
+          <div class="prob-row">
+            <span>SIDE</span>
+            <div class="bar-track"><div id="probSideBar" class="bar-fill sideways"></div></div>
+            <span id="probSideVal">0%</span>
+          </div>
+          <div class="prob-row">
+            <span>DOWN</span>
+            <div class="bar-track"><div id="probDownBar" class="bar-fill down"></div></div>
+            <span id="probDownVal">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Best Model Holdout Score</div>
+        <div id="kpiModelScore" class="kpi-value">—</div>
+        <div id="kpiModelSub" class="kpi-sub">F1-Macro / Accuracy</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Current Volatility Regime</div>
+        <div id="kpiVolRegime" class="kpi-value">—</div>
+        <div id="kpiVolSub" class="kpi-sub">20-day rolling std</div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs (Forecast-First!) -->
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="predictor">Live Trend Predictor</button>
+      <button class="tab-btn" data-tab="overview">Historical Indicators</button>
+      <button class="tab-btn" data-tab="models">Model Evaluation &amp; History</button>
+      <button class="tab-btn" data-tab="research">Research: Volatility vs Accuracy</button>
+      <button class="tab-btn" data-tab="csv">Custom CSV &amp; Database</button>
+    </nav>
+
+    <!-- Tab 1 (Default): Live Multi-Horizon Trend Predictor -->
+    <section id="tab-predictor" class="tab-panel active">
+      <div class="card" style="margin-bottom: 16px;">
+        <div class="card-header">
+          <div>
+            <h2>Multi-Horizon Forward Trend Predictions (+1, +3, +5, +10 Trading Days)</h2>
+            <p>Direct ML forecasts trained on full historical data — combining Logistic Regression, Random Forest, and XGBoost votes</p>
+          </div>
+        </div>
+        <div id="horizonCards" class="horizon-grid"></div>
+      </div>
+
+      <div class="grid-2-1">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Predicted Future Price &amp; Trend Trajectory (Next 10 Trading Days)</h2>
+              <p>Last 60 trading days connected to the model's forward forecast path &amp; 1σ uncertainty cone</p>
+            </div>
+            <div class="legend-inline">
+              <span class="dot close"></span>Historical Close
+              <span class="dot forecast"></span>Predicted Mid Path
+              <span class="dot cone"></span>1σ Uncertainty Cone
+            </div>
+          </div>
+          <canvas id="forecastChart" height="295"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Why the Model Predicts This Trend</h2>
+              <p>Live technical indicator signals right now</p>
+            </div>
+          </div>
+          <div id="signalDriversList" class="drivers-list"></div>
+        </div>
+      </div>
+
+      <!-- Interactive What-If Scenario Predictor -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Interactive What-If Scenario Trend Predictor</h2>
+            <p>Adjust current market indicators (pre-filled with today's values) and test what trend the ML models predict</p>
+          </div>
+          <button id="runScenarioBtn" class="btn btn-primary">Predict Scenario Trend</button>
+        </div>
+
+        <div class="scenario-grid">
+          <label class="control-field">
+            <span>Current Close ($)</span>
+            <input id="scClose" type="number" step="0.01" />
+          </label>
+          <label class="control-field">
+            <span>SMA-20 ($)</span>
+            <input id="scSma20" type="number" step="0.01" />
+          </label>
+          <label class="control-field">
+            <span>EMA-20 ($)</span>
+            <input id="scEma20" type="number" step="0.01" />
+          </label>
+          <label class="control-field">
+            <span>RSI-14 (0–100)</span>
+            <input id="scRsi" type="number" step="0.1" min="0" max="100" />
+          </label>
+          <label class="control-field">
+            <span>20d Volatility (%)</span>
+            <input id="scVol" type="number" step="0.05" min="0.1" />
+          </label>
+          <label class="control-field">
+            <span>Today's Return (%)</span>
+            <input id="scRet" type="number" step="0.1" />
+          </label>
+          <label class="control-field">
+            <span>Volume Ratio (vs 20d avg)</span>
+            <input id="scVolRatio" type="number" step="0.05" min="0.1" />
+          </label>
+          <label class="control-field">
+            <span>MACD Hist (% of price)</span>
+            <input id="scMacd" type="number" step="0.01" />
+          </label>
+        </div>
+
+        <div id="scenarioResultBox" class="scenario-result hidden"></div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Historical Trends & Technical Indicators -->
+    <section id="tab-overview" class="tab-panel">
+      <div class="grid-2-1">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Historical Price, Moving Averages &amp; Bollinger Bands</h2>
+              <p>Close price vs SMA-20, EMA-20, SMA-50, and Bollinger (20,2) — last 180 trading days</p>
+            </div>
+            <div class="legend-inline">
+              <span class="dot close"></span>Close
+              <span class="dot sma"></span>SMA-20
+              <span class="dot ema"></span>EMA-20
+              <span class="dot sma50"></span>SMA-50
+              <span class="dot bb"></span>BB Upper/Lower
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="priceChart" height="295"></canvas>
+            <div id="priceTooltip" class="chart-tooltip hidden"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Exploratory Data Summary</h2>
+              <p>Descriptive market statistics &amp; class balance</p>
+            </div>
+          </div>
+          <div id="edaStatsGrid" class="eda-list"></div>
+          <h3 class="mini-heading">Daily % Return Distribution</h3>
+          <canvas id="returnHistChart" height="145"></canvas>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Relative Strength Index (RSI-14)</h2>
+              <p>Overbought (&gt;70) &amp; Oversold (&lt;30)</p>
+            </div>
+          </div>
+          <canvas id="rsiChart" height="200"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>MACD (12, 26, 9)</h2>
+              <p>MACD line, Signal &amp; Histogram momentum</p>
+            </div>
+          </div>
+          <canvas id="macdChart" height="200"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Rolling Volatility (20-Day Std %)</h2>
+              <p>Low, Medium, and High volatility regimes</p>
+            </div>
+          </div>
+          <canvas id="volChart" height="200"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Model Evaluation & Predicted vs Actual -->
+    <section id="tab-models" class="tab-panel">
+      <div class="card" style="margin-bottom: 16px;">
+        <div class="card-header">
+          <div>
+            <h2>Model Performance Comparison (Logistic Regression vs Random Forest vs XGBoost)</h2>
+            <p>Chronological 80/20 train-test evaluation with 23 non-leaking technical indicators</p>
+          </div>
+        </div>
+        <div id="modelComparisonCards" class="model-cards-3"></div>
+      </div>
+
+      <div class="card" style="margin-bottom: 16px;">
+        <div class="card-header">
+          <div>
+            <h2>3-Class Confusion Matrices</h2>
+            <p>Rows = Actual Trend, Columns = Predicted Trend</p>
+          </div>
+        </div>
+        <div id="confusionMatrices" class="cm-grid-3"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Predicted vs Actual Trend Comparison</h2>
+            <p>Holdout test-set outcomes with confidence &amp; volatility regime tags</p>
+          </div>
+          <label class="inline-filter">
+            <span>Filter Model:</span>
+            <select id="modelFilterSelect">
+              <option value="ALL">All Models</option>
+            </select>
+          </label>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Model</th>
+                <th>Predicted</th>
+                <th>Actual</th>
+                <th>Result</th>
+                <th>Confidence</th>
+                <th>Actual Return</th>
+                <th>Volatility Regime</th>
+              </tr>
+            </thead>
+            <tbody id="predictionsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Research Gap — Volatility vs Accuracy -->
+    <section id="tab-research" class="tab-panel">
+      <div class="card research-hero">
+        <h2>Research Contribution: Volatility Sensitivity Analysis</h2>
+        <p id="researchQuestionText" class="research-question"></p>
+        <ul id="researchFindingsList" class="findings-list"></ul>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Accuracy Across Volatility Regimes</h2>
+              <p>Low vs Medium vs High market volatility (test set)</p>
+            </div>
+            <div class="legend-inline">
+              <span class="dot lr"></span>Logistic Regression
+              <span class="dot rf"></span>Random Forest
+              <span class="dot xgb"></span>XGBoost
+            </div>
+          </div>
+          <canvas id="regimeAccuracyChart" height="250"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Regime Breakdown Metrics</h2>
+              <p>Sample counts, Accuracy, F1-Macro, and Mean Volatility per regime</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Regime</th>
+                  <th>Samples</th>
+                  <th>Accuracy</th>
+                  <th>F1-Macro</th>
+                  <th>Mean Vol</th>
+                </tr>
+              </thead>
+              <tbody id="regimeTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 5: Custom CSV Upload + SQLite & Power BI -->
+    <section id="tab-csv" class="tab-panel">
+      <div class="card" style="margin-bottom: 16px;">
+        <div class="card-header">
+          <div>
+            <h2>Predict Your Own Stock Dataset (CSV Upload)</h2>
+            <p>Upload any historical OHLCV CSV (columns: <code>Date, Open, High, Low, Close, Volume</code> — minimum 160 rows) to train all 3 models and generate multi-horizon trend predictions.</p>
+          </div>
+        </div>
+
+        <div class="csv-controls">
+          <label class="control-field">
+            <span>Dataset Label</span>
+            <input id="csvLabelInput" type="text" value="MY_STOCK" maxlength="18" />
+          </label>
+          <label class="control-field">
+            <span>Choose CSV File</span>
+            <input id="csvFileInput" type="file" accept=".csv,text/csv" />
+          </label>
+          <button id="predictCsvBtn" class="btn btn-primary">Analyze &amp; Predict CSV</button>
+        </div>
+
+        <label class="control-field" style="margin-top: 12px;">
+          <span>Or Paste CSV Content</span>
+          <textarea id="csvTextarea" rows="6" placeholder="Date,Open,High,Low,Close,Volume&#10;2024-01-02,49.24,49.29,47.59,48.16,411254000&#10;..."></textarea>
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>SQLite Database &amp; Power BI Integration</h2>
+            <p id="dbSummaryText">Inspect persisted records across the 3 core tables</p>
+          </div>
+          <div class="db-controls">
+            <select id="dbTableSelect">
+              <option value="Stock_Prices">Stock_Prices</option>
+              <option value="Technical_Indicators">Technical_Indicators</option>
+              <option value="Prediction_Results">Prediction_Results</option>
+            </select>
+            <button id="refreshTableBtn" class="btn btn-secondary">Load Table Rows</button>
+          </div>
+        </div>
+        <div id="powerBiPaths" class="powerbi-box"></div>
+        <div class="table-scroll">
+          <table class="data-table" id="dbPreviewTable">
+            <thead id="dbPreviewHead"></thead>
+            <tbody id="dbPreviewBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
